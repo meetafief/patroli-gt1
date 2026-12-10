@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#1a4b9c">
-  <title>Laporan Patroli Security — Griya Tavisha</title>
+  <title>Laporan Patroli Security — Griya Tavisha 1</title>
   <link rel="manifest" href="./manifest.json">
   <style>
     body { font-family: Arial, sans-serif; background: #f4f6f8; margin: 0; padding: 16px; }
@@ -15,6 +15,7 @@
     .status-offline { background: #fef7e0; color: #b06000; border: 1px solid #f9ab00; }
     .badge { background: #eef4ff; color: #1a4b9c; padding: 12px; border-radius: 8px; font-weight: bold; margin-bottom: 16px; border-left: 4px solid #1a4b9c; }
     .badge.error { background: #fce8e6; color: #c5221f; border-left-color: #c5221f; }
+    .wajib-scan-box { display: none; background: #fff4e5; border: 1px solid #f59e0b; color: #92400e; padding: 16px; border-radius: 8px; margin-top: 12px; line-height: 1.5; }
     label { display: block; font-weight: bold; margin-top: 12px; margin-bottom: 6px; font-size: 14px; }
     select, textarea, button { width: 100%; padding: 10px; border-radius: 6px; border: 1px solid #ccc; font-size: 14px; box-sizing: border-box; }
     .chk-group label { font-weight: normal; display: flex; align-items: center; gap: 8px; margin: 8px 0; }
@@ -37,7 +38,12 @@
     <h2>Laporan Patroli Security</h2>
     <div class="badge" id="labelTitik">Memuat titik lokasi...</div>
 
-    <form id="formPatroli" onsubmit="kirimData(event)">
+    <div id="wajibScanBox" class="wajib-scan-box">
+      <strong>Akses Form Terkunci — Wajib Scan QR Code</strong><br>
+      Silakan arahkan kamera HP ke stiker QR code di titik check point (Titik 1 s.d. Titik 6) untuk membuka form laporan.
+    </div>
+
+    <form id="formPatroli" onsubmit="kirimData(event)" style="display:none;">
       <input type="hidden" id="titik" value="">
 
       <label for="petugas">Nama Petugas Security *</label>
@@ -91,25 +97,69 @@
 
     const DB_NAME = 'PatroliGriyaTavishaDB';
     const STORE_NAME = 'pending_reports';
+    const SESSION_KEY = 'aktif_scan_session_gt1';
     let isSyncing = false;
 
-    // 1. Kunci lokasi dari parameter URL (?kode=T1 s.d. T6)
+    function buatSesiScanBaru(kode) {
+      const sesi = {
+        kode: kode,
+        namaTitik: MAP_TITIK[kode],
+        scannedAt: Date.now()
+      };
+      sessionStorage.setItem(SESSION_KEY, JSON.stringify(sesi));
+      return sesi;
+    }
+
+    function kunciFormWajibScan(pesan) {
+      sessionStorage.removeItem(SESSION_KEY);
+      document.getElementById('formPatroli').style.display = 'none';
+      document.getElementById('titik').value = '';
+
+      const labelEl = document.getElementById('labelTitik');
+      labelEl.textContent = 'Status: Menunggu Scan QR Code';
+      labelEl.classList.remove('error');
+
+      const box = document.getElementById('wajibScanBox');
+      if (pesan) {
+        box.innerHTML = '<strong>Akses Form Terkunci — Wajib Scan QR Code</strong><br>' + pesan;
+      }
+      box.style.display = 'block';
+    }
+
+    // 1. Kunci lokasi dari parameter URL (?kode=T1 s.d. T6) & wajibkan scan ulang setelah submit
     function initLokasi() {
       const params = new URLSearchParams(window.location.search);
       const kode = (params.get('kode') || '').trim().toUpperCase();
-      const namaTitik = MAP_TITIK[kode] || 'Titik Tidak Dikenali';
-
+      const formEl = document.getElementById('formPatroli');
+      const scanBox = document.getElementById('wajibScanBox');
       const labelEl = document.getElementById('labelTitik');
-      const inputTitik = document.getElementById('titik');
-      inputTitik.value = namaTitik;
-      labelEl.textContent = 'Lokasi Terkunci: ' + namaTitik;
 
-      if (!MAP_TITIK[kode]) {
+      if (kode && MAP_TITIK[kode]) {
+        const namaTitik = MAP_TITIK[kode];
+        buatSesiScanBaru(kode);
+
+        // Bersihkan ?kode=... dari address bar agar jika di-refresh tidak mengulang parameter lama
+        const cleanUrl = window.location.origin + window.location.pathname;
+        window.history.replaceState({}, document.title, cleanUrl);
+
+        document.getElementById('titik').value = namaTitik;
+        labelEl.textContent = 'Lokasi Terkunci: ' + namaTitik;
+        labelEl.classList.remove('error');
+        scanBox.style.display = 'none';
+        formEl.style.display = 'block';
+        document.getElementById('btnSubmit').disabled = false;
+      } else if (kode && !MAP_TITIK[kode]) {
+        sessionStorage.removeItem(SESSION_KEY);
+        formEl.style.display = 'none';
+        document.getElementById('titik').value = '';
+        labelEl.textContent = 'Lokasi Terkunci: Titik Tidak Dikenali';
         labelEl.classList.add('error');
-        document.getElementById('btnSubmit').disabled = true;
+        scanBox.innerHTML = '<strong>Kode QR Tidak Dikenali</strong><br>Pastikan QR code yang di-scan berasal dari titik patroli resmi (T1 s.d. T6).';
+        scanBox.style.display = 'block';
+      } else {
+        kunciFormWajibScan('Laporan sebelumnya sudah diproses atau halaman dibuka tanpa scan QR. Silakan <strong>scan ulang QR code</strong> pada titik patroli untuk membuka form baru.');
       }
 
-      // Simpan pilihan petugas & shift terakhir di HP agar patroli titik berikutnya lebih cepat
       const lastPetugas = localStorage.getItem('last_petugas');
       const lastShift = localStorage.getItem('last_shift');
       if (lastPetugas) document.getElementById('petugas').value = lastPetugas;
@@ -163,7 +213,6 @@
 
     // 3. Kirim 1 payload ke endpoint Google Apps Script
     async function postKeAppsScript(payload) {
-      // text/plain digunakan agar tidak memicu CORS preflight OPTIONS di Google Apps Script
       const resp = await fetch(APPS_SCRIPT_URL, {
         method: 'POST',
         headers: { 'Content-Type': 'text/plain;charset=utf-8' },
@@ -183,6 +232,13 @@
     // 4. Handler Submit Form
     async function kirimData(e) {
       e.preventDefault();
+      const sesiAktif = sessionStorage.getItem(SESSION_KEY);
+      const titikVal = document.getElementById('titik').value;
+      if (!sesiAktif || !titikVal) {
+        kunciFormWajibScan('Sesi scan tidak valid. Silakan scan ulang QR code di titik check point.');
+        return;
+      }
+
       const kondisiTerpilih = Array.from(document.querySelectorAll('input[name="kondisi"]:checked')).map(el => el.value);
       if (kondisiTerpilih.length === 0) {
         alert('Pilih minimal satu kondisi lingkungan.');
@@ -204,7 +260,7 @@
         reportId: 'RPT-' + waktuSekarang.getTime() + '-' + Math.random().toString(36).slice(2, 7),
         scannedAtIso: waktuSekarang.toISOString(),
         waktuKejadian: formatWaktuLokal(waktuSekarang),
-        titik: document.getElementById('titik').value,
+        titik: titikVal,
         petugas: petugasVal,
         shift: shiftVal,
         kondisi: kondisiTerpilih.join(', '),
@@ -212,7 +268,6 @@
         isOfflineSync: false
       };
 
-      // Coba kirim langsung jika online; jika offline atau gagal jaringan, masuk antrean HP
       if (navigator.onLine) {
         try {
           const res = await postKeAppsScript(payload);
@@ -220,7 +275,7 @@
           await updateStatusUI();
           return;
         } catch (err) {
-          // Lanjut simpan lokal jika sinyal putus di tengah jalan
+          // Lanjut simpan ke antrean lokal jika koneksi gagal
         }
       }
 
@@ -231,7 +286,12 @@
     }
 
     function tampilkanSukses(waktu, titik, petugas, isOffline) {
+      // Hanguskan sesi scan agar refresh setelah submit tidak membuka form lagi
+      sessionStorage.removeItem(SESSION_KEY);
+      document.getElementById('titik').value = '';
       document.getElementById('formPatroli').style.display = 'none';
+      document.getElementById('wajibScanBox').style.display = 'none';
+
       const box = document.getElementById('kotakSukses');
       box.style.display = 'block';
 
@@ -241,14 +301,14 @@
           'Waktu Scan: ' + waktu + '<br>' +
           'Lokasi: ' + titik + '<br>' +
           'Petugas: ' + petugas + '<br><br>' +
-          'Laporan akan otomatis terkirim ke server begitu HP mendapat sinyal/Wi-Fi. Silakan lanjut patroli.';
+          'Laporan akan otomatis terkirim ke server begitu HP mendapat sinyal/Wi-Fi. Untuk laporan berikutnya, silakan scan QR code kembali.';
       } else {
         box.classList.remove('offline-saved');
         box.innerHTML = '<strong>Laporan Tercatat di Server!</strong><br>' +
           'Waktu: ' + waktu + '<br>' +
           'Lokasi: ' + titik + '<br>' +
           'Petugas: ' + petugas + '<br><br>' +
-          'Silakan lanjutkan patroli ke titik berikutnya.';
+          'Untuk membuat laporan berikutnya, silakan scan QR code pada titik patroli.';
       }
     }
 
@@ -271,7 +331,7 @@
           await postKeAppsScript(item);
           await hapusDariAntrean(item.reportId);
         } catch (err) {
-          break; // Berhenti jika koneksi kembali terputus
+          break;
         }
       }
 
