@@ -1,0 +1,331 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#1a4b9c">
+  <title>Laporan Patroli Security — Griya Tavisha</title>
+  <link rel="manifest" href="./manifest.json">
+  <style>
+    body { font-family: Arial, sans-serif; background: #f4f6f8; margin: 0; padding: 16px; }
+    .card { max-width: 440px; margin: 0 auto; background: #fff; padding: 20px; border-radius: 10px; box-shadow: 0 2px 8px rgba(0,0,0,0.08); }
+    h2 { margin-top: 0; margin-bottom: 12px; font-size: 20px; color: #1f2937; }
+    .status-bar { display: flex; justify-content: space-between; align-items: center; padding: 8px 12px; border-radius: 6px; font-size: 12px; font-weight: bold; margin-bottom: 12px; }
+    .status-online { background: #e6f4ea; color: #137333; }
+    .status-offline { background: #fef7e0; color: #b06000; border: 1px solid #f9ab00; }
+    .badge { background: #eef4ff; color: #1a4b9c; padding: 12px; border-radius: 8px; font-weight: bold; margin-bottom: 16px; border-left: 4px solid #1a4b9c; }
+    .badge.error { background: #fce8e6; color: #c5221f; border-left-color: #c5221f; }
+    label { display: block; font-weight: bold; margin-top: 12px; margin-bottom: 6px; font-size: 14px; }
+    select, textarea, button { width: 100%; padding: 10px; border-radius: 6px; border: 1px solid #ccc; font-size: 14px; box-sizing: border-box; }
+    .chk-group label { font-weight: normal; display: flex; align-items: center; gap: 8px; margin: 8px 0; }
+    .chk-group input { width: auto; transform: scale(1.15); }
+    button { margin-top: 18px; background: #1a73e8; color: #fff; border: none; font-weight: bold; cursor: pointer; }
+    button:disabled { background: #9bbcf2; cursor: not-allowed; }
+    .btn-sync { margin-top: 10px; background: #0f9d58; }
+    .sukses { display: none; background: #e6f4ea; color: #137333; padding: 14px; border-radius: 8px; margin-top: 14px; line-height: 1.5; }
+    .sukses.offline-saved { background: #fef7e0; color: #8a4b00; border: 1px solid #f9ab00; }
+    .queue-box { margin-top: 14px; padding: 10px 12px; background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 8px; font-size: 13px; color: #334155; display: none; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div id="statusBar" class="status-bar status-online">
+      <span id="statusText">● Online — Siap Kirim</span>
+      <span id="queueBadge">Antrean: 0</span>
+    </div>
+
+    <h2>Laporan Patroli Security</h2>
+    <div class="badge" id="labelTitik">Memuat titik lokasi...</div>
+
+    <form id="formPatroli" onsubmit="kirimData(event)">
+      <input type="hidden" id="titik" value="">
+
+      <label for="petugas">Nama Petugas Security *</label>
+      <select id="petugas" required>
+        <option value="">-- Pilih Nama --</option>
+        <option value="Nurman">Nurman</option>
+        <option value="Agus">Agus</option>
+        <option value="Rasman">Rasman</option>
+      </select>
+
+      <label for="shift">Shift Jaga *</label>
+      <select id="shift" required>
+        <option value="">-- Pilih Shift --</option>
+        <option value="Shift Pagi (07.00 - 19.00)">Shift Pagi (07.00 - 19.00)</option>
+        <option value="Shift Malam (19.00 - 07.00)">Shift Malam (19.00 - 07.00)</option>
+      </select>
+
+      <label>Kondisi Lingkungan *</label>
+      <div class="chk-group">
+        <label><input type="checkbox" name="kondisi" value="Aman & Terkendali"> Aman & Terkendali</label>
+        <label><input type="checkbox" name="kondisi" value="Lampu Penerangan Jalan (PJU) Mati"> Lampu Penerangan Jalan (PJU) Mati</label>
+        <label><input type="checkbox" name="kondisi" value="Gerbang / Pintu Rumah Warga Terbuka"> Gerbang / Pintu Rumah Warga Terbuka</label>
+        <label><input type="checkbox" name="kondisi" value="Kendaraan / Orang Mencurigakan"> Kendaraan / Orang Mencurigakan</label>
+      </div>
+
+      <label for="catatan">Catatan / Detail Temuan (Opsional)</label>
+      <textarea id="catatan" rows="3" placeholder="Nomor blok/rumah atau keterangan tambahan..."></textarea>
+
+      <button type="submit" id="btnSubmit">Kirim Laporan Patroli</button>
+    </form>
+
+    <div class="sukses" id="kotakSukses"></div>
+
+    <div class="queue-box" id="queueBox">
+      <div id="queueInfo">Ada laporan tersimpan di HP yang menunggu koneksi internet.</div>
+      <button type="button" class="btn-sync" id="btnSyncManual" onclick="syncAntrean()">Kirim Antrean Sekarang</button>
+    </div>
+  </div>
+
+  <script>
+    const APPS_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbwv6NvO9qB49uWphwnEZ9kP8j-sdtzgofX69cJ-U4xs5ULkL7kYIfP9eWq22KcpMhBcdA/exec';
+
+    const MAP_TITIK = {
+      'T1': 'Titik 1 - Blok A7/A8',
+      'T2': 'Titik 2 - Blok B4/B5',
+      'T3': 'Titik 3 - Blok B10/D8',
+      'T4': 'Titik 4 - Blok D1/C10',
+      'T5': 'Titik 5 - Blok C1',
+      'T6': 'Titik 6 - Pos Security'
+    };
+
+    const DB_NAME = 'PatroliGriyaTavishaDB';
+    const STORE_NAME = 'pending_reports';
+    let isSyncing = false;
+
+    // 1. Kunci lokasi dari parameter URL (?kode=T1 s.d. T6)
+    function initLokasi() {
+      const params = new URLSearchParams(window.location.search);
+      const kode = (params.get('kode') || '').trim().toUpperCase();
+      const namaTitik = MAP_TITIK[kode] || 'Titik Tidak Dikenali';
+
+      const labelEl = document.getElementById('labelTitik');
+      const inputTitik = document.getElementById('titik');
+      inputTitik.value = namaTitik;
+      labelEl.textContent = 'Lokasi Terkunci: ' + namaTitik;
+
+      if (!MAP_TITIK[kode]) {
+        labelEl.classList.add('error');
+        document.getElementById('btnSubmit').disabled = true;
+      }
+
+      // Simpan pilihan petugas & shift terakhir di HP agar patroli titik berikutnya lebih cepat
+      const lastPetugas = localStorage.getItem('last_petugas');
+      const lastShift = localStorage.getItem('last_shift');
+      if (lastPetugas) document.getElementById('petugas').value = lastPetugas;
+      if (lastShift) document.getElementById('shift').value = lastShift;
+    }
+
+    // 2. Helper IndexedDB untuk menyimpan laporan saat offline
+    function openDB() {
+      return new Promise((resolve, reject) => {
+        const req = indexedDB.open(DB_NAME, 1);
+        req.onupgradeneeded = (e) => {
+          const db = e.target.result;
+          if (!db.objectStoreNames.contains(STORE_NAME)) {
+            db.createObjectStore(STORE_NAME, { keyPath: 'reportId' });
+          }
+        };
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error);
+      });
+    }
+
+    async function simpanKeAntrean(payload) {
+      const db = await openDB();
+      return new Promise((resolve, reject) => {
+        const tx = db.transaction(STORE_NAME, 'readwrite');
+        tx.objectStore(STORE_NAME).put(payload);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+      });
+    }
+
+    async function ambilSemuaAntrean() {
+      const db = await openDB();
+      return new Promise((resolve, reject) => {
+        const tx = db.transaction(STORE_NAME, 'readonly');
+        const req = tx.objectStore(STORE_NAME).getAll();
+        req.onsuccess = () => resolve(req.result || []);
+        req.onerror = () => reject(req.error);
+      });
+    }
+
+    async function hapusDariAntrean(reportId) {
+      const db = await openDB();
+      return new Promise((resolve, reject) => {
+        const tx = db.transaction(STORE_NAME, 'readwrite');
+        tx.objectStore(STORE_NAME).delete(reportId);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+      });
+    }
+
+    // 3. Kirim 1 payload ke endpoint Google Apps Script
+    async function postKeAppsScript(payload) {
+      // text/plain digunakan agar tidak memicu CORS preflight OPTIONS di Google Apps Script
+      const resp = await fetch(APPS_SCRIPT_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify(payload)
+      });
+      if (!resp.ok) throw new Error('HTTP ' + resp.status);
+      const json = await resp.json();
+      if (!json.ok) throw new Error(json.error || 'Gagal menyimpan di server');
+      return json;
+    }
+
+    function formatWaktuLokal(dateObj) {
+      const pad = (n) => String(n).padStart(2, '0');
+      return `${pad(dateObj.getDate())}/${pad(dateObj.getMonth() + 1)}/${dateObj.getFullYear()} ${pad(dateObj.getHours())}:${pad(dateObj.getMinutes())}:${pad(dateObj.getSeconds())}`;
+    }
+
+    // 4. Handler Submit Form
+    async function kirimData(e) {
+      e.preventDefault();
+      const kondisiTerpilih = Array.from(document.querySelectorAll('input[name="kondisi"]:checked')).map(el => el.value);
+      if (kondisiTerpilih.length === 0) {
+        alert('Pilih minimal satu kondisi lingkungan.');
+        return;
+      }
+
+      const btn = document.getElementById('btnSubmit');
+      btn.disabled = true;
+      btn.textContent = 'Memproses...';
+
+      const waktuSekarang = new Date();
+      const petugasVal = document.getElementById('petugas').value;
+      const shiftVal = document.getElementById('shift').value;
+
+      localStorage.setItem('last_petugas', petugasVal);
+      localStorage.setItem('last_shift', shiftVal);
+
+      const payload = {
+        reportId: 'RPT-' + waktuSekarang.getTime() + '-' + Math.random().toString(36).slice(2, 7),
+        scannedAtIso: waktuSekarang.toISOString(),
+        waktuKejadian: formatWaktuLokal(waktuSekarang),
+        titik: document.getElementById('titik').value,
+        petugas: petugasVal,
+        shift: shiftVal,
+        kondisi: kondisiTerpilih.join(', '),
+        catatan: document.getElementById('catatan').value.trim(),
+        isOfflineSync: false
+      };
+
+      // Coba kirim langsung jika online; jika offline atau gagal jaringan, masuk antrean HP
+      if (navigator.onLine) {
+        try {
+          const res = await postKeAppsScript(payload);
+          tampilkanSukses(res.waktu || payload.waktuKejadian, payload.titik, payload.petugas, false);
+          await updateStatusUI();
+          return;
+        } catch (err) {
+          // Lanjut simpan lokal jika sinyal putus di tengah jalan
+        }
+      }
+
+      payload.isOfflineSync = true;
+      await simpanKeAntrean(payload);
+      tampilkanSukses(payload.waktuKejadian, payload.titik, payload.petugas, true);
+      await updateStatusUI();
+    }
+
+    function tampilkanSukses(waktu, titik, petugas, isOffline) {
+      document.getElementById('formPatroli').style.display = 'none';
+      const box = document.getElementById('kotakSukses');
+      box.style.display = 'block';
+
+      if (isOffline) {
+        box.classList.add('offline-saved');
+        box.innerHTML = '<strong>Tersimpan Sementara di HP (Mode Offline)</strong><br>' +
+          'Waktu Scan: ' + waktu + '<br>' +
+          'Lokasi: ' + titik + '<br>' +
+          'Petugas: ' + petugas + '<br><br>' +
+          'Laporan akan otomatis terkirim ke server begitu HP mendapat sinyal/Wi-Fi. Silakan lanjut patroli.';
+      } else {
+        box.classList.remove('offline-saved');
+        box.innerHTML = '<strong>Laporan Tercatat di Server!</strong><br>' +
+          'Waktu: ' + waktu + '<br>' +
+          'Lokasi: ' + titik + '<br>' +
+          'Petugas: ' + petugas + '<br><br>' +
+          'Silakan lanjutkan patroli ke titik berikutnya.';
+      }
+    }
+
+    // 5. Sinkronisasi otomatis & manual saat internet menyala
+    async function syncAntrean() {
+      if (isSyncing || !navigator.onLine) return;
+      const list = await ambilSemuaAntrean();
+      if (list.length === 0) return;
+
+      isSyncing = true;
+      const btnSync = document.getElementById('btnSyncManual');
+      if (btnSync) {
+        btnSync.disabled = true;
+        btnSync.textContent = 'Mengirim antrean...';
+      }
+
+      for (const item of list) {
+        try {
+          item.isOfflineSync = true;
+          await postKeAppsScript(item);
+          await hapusDariAntrean(item.reportId);
+        } catch (err) {
+          break; // Berhenti jika koneksi kembali terputus
+        }
+      }
+
+      isSyncing = false;
+      if (btnSync) {
+        btnSync.disabled = false;
+        btnSync.textContent = 'Kirim Antrean Sekarang';
+      }
+      await updateStatusUI();
+    }
+
+    async function updateStatusUI() {
+      const bar = document.getElementById('statusBar');
+      const txt = document.getElementById('statusText');
+      const badge = document.getElementById('queueBadge');
+      const queueBox = document.getElementById('queueBox');
+      const queueInfo = document.getElementById('queueInfo');
+
+      const list = await ambilSemuaAntrean();
+      badge.textContent = 'Antrean: ' + list.length;
+
+      if (navigator.onLine) {
+        bar.className = 'status-bar status-online';
+        txt.textContent = '● Online — Terhubung';
+      } else {
+        bar.className = 'status-bar status-offline';
+        txt.textContent = '● Offline — Mode Simpan Lokal';
+      }
+
+      if (list.length > 0) {
+        queueBox.style.display = 'block';
+        queueInfo.textContent = `Ada ${list.length} laporan tersimpan di HP yang belum terkirim ke server.`;
+      } else {
+        queueBox.style.display = 'none';
+      }
+    }
+
+    window.addEventListener('online', async () => {
+      await updateStatusUI();
+      await syncAntrean();
+    });
+    window.addEventListener('offline', updateStatusUI);
+
+    // 6. Registrasi Service Worker
+    if ('serviceWorker' in navigator) {
+      window.addEventListener('load', () => {
+        navigator.serviceWorker.register('./sw.js');
+      });
+    }
+
+    initLokasi();
+    updateStatusUI().then(() => {
+      if (navigator.onLine) syncAntrean();
+    });
+  </script>
+</body>
+</html>
