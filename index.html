@@ -20,6 +20,11 @@
     select, textarea, button { width: 100%; padding: 10px; border-radius: 6px; border: 1px solid #ccc; font-size: 14px; box-sizing: border-box; }
     .chk-group label { font-weight: normal; display: flex; align-items: center; gap: 8px; margin: 8px 0; }
     .chk-group input { width: auto; transform: scale(1.15); }
+    .photo-box { margin-top: 10px; }
+    .btn-photo { margin-top: 0; background: #eff6ff; color: #1a4b9c; border: 1.5px dashed #1a4b9c; font-weight: bold; }
+    .photo-preview-wrap { display: none; margin-top: 10px; text-align: center; background: #f8fafc; padding: 10px; border-radius: 8px; border: 1px solid #cbd5e1; }
+    .photo-preview-wrap img { max-width: 100%; max-height: 220px; border-radius: 6px; display: block; margin: 0 auto; }
+    .btn-remove-photo { margin-top: 8px; padding: 7px 12px; width: auto; background: #fee2e2; color: #b91c1c; font-size: 12px; }
     button { margin-top: 18px; background: #1a73e8; color: #fff; border: none; font-weight: bold; cursor: pointer; }
     button:disabled { background: #9bbcf2; cursor: not-allowed; }
     .btn-sync { margin-top: 10px; background: #0f9d58; }
@@ -45,6 +50,7 @@
 
     <form id="formPatroli" onsubmit="kirimData(event)" style="display:none;">
       <input type="hidden" id="titik" value="">
+      <input type="hidden" id="kodeTitik" value="">
 
       <label for="petugas">Nama Petugas Security *</label>
       <select id="petugas" required>
@@ -71,6 +77,17 @@
 
       <label for="catatan">Catatan / Detail Temuan (Opsional)</label>
       <textarea id="catatan" rows="3" placeholder="Nomor blok/rumah atau keterangan tambahan..."></textarea>
+
+      <div class="photo-box">
+        <input type="file" id="fotoBukti" accept="image/*" capture="environment" style="display:none;">
+        <button type="button" id="btnAmbilFoto" class="btn-photo" onclick="document.getElementById('fotoBukti').click()">
+          Ambil Foto Bukti Kondisi (Opsional)
+        </button>
+        <div class="photo-preview-wrap" id="photoPreviewWrap">
+          <img id="imgPreview" src="" alt="Preview Foto Bukti">
+          <button type="button" class="btn-remove-photo" onclick="hapusFotoBukti()">Hapus / Foto Ulang</button>
+        </div>
+      </div>
 
       <button type="submit" id="btnSubmit">Kirim Laporan Patroli</button>
     </form>
@@ -99,6 +116,7 @@
     const STORE_NAME = 'pending_reports';
     const SESSION_KEY = 'aktif_scan_session_gt1';
     let isSyncing = false;
+    let fotoBuktiBase64 = '';
 
     function buatSesiScanBaru(kode) {
       const sesi = {
@@ -114,6 +132,7 @@
       sessionStorage.removeItem(SESSION_KEY);
       document.getElementById('formPatroli').style.display = 'none';
       document.getElementById('titik').value = '';
+      document.getElementById('kodeTitik').value = '';
 
       const labelEl = document.getElementById('labelTitik');
       labelEl.textContent = 'Status: Menunggu Scan QR Code';
@@ -138,11 +157,11 @@
         const namaTitik = MAP_TITIK[kode];
         buatSesiScanBaru(kode);
 
-        // Bersihkan ?kode=... dari address bar agar jika di-refresh tidak mengulang parameter lama
         const cleanUrl = window.location.origin + window.location.pathname;
         window.history.replaceState({}, document.title, cleanUrl);
 
         document.getElementById('titik').value = namaTitik;
+        document.getElementById('kodeTitik').value = kode;
         labelEl.textContent = 'Lokasi Terkunci: ' + namaTitik;
         labelEl.classList.remove('error');
         scanBox.style.display = 'none';
@@ -152,6 +171,7 @@
         sessionStorage.removeItem(SESSION_KEY);
         formEl.style.display = 'none';
         document.getElementById('titik').value = '';
+        document.getElementById('kodeTitik').value = '';
         labelEl.textContent = 'Lokasi Terkunci: Titik Tidak Dikenali';
         labelEl.classList.add('error');
         scanBox.innerHTML = '<strong>Kode QR Tidak Dikenali</strong><br>Pastikan QR code yang di-scan berasal dari titik patroli resmi (T1 s.d. T6).';
@@ -166,7 +186,52 @@
       if (lastShift) document.getElementById('shift').value = lastShift;
     }
 
-    // 2. Helper IndexedDB untuk menyimpan laporan saat offline
+    // 2. Kompresi & preview foto bukti
+    function kompresGambarKeBase64(file, maxWidth = 800, quality = 0.7) {
+      return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = (ev) => {
+          const img = new Image();
+          img.onload = () => {
+            const scale = img.width > maxWidth ? (maxWidth / img.width) : 1;
+            const canvas = document.createElement('canvas');
+            canvas.width = Math.round(img.width * scale);
+            canvas.height = Math.round(img.height * scale);
+            const ctx = canvas.getContext('2d');
+            ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+            resolve(canvas.toDataURL('image/jpeg', quality));
+          };
+          img.onerror = reject;
+          img.src = ev.target.result;
+        };
+        reader.onerror = reject;
+        reader.readAsDataURL(file);
+      });
+    }
+
+    document.getElementById('fotoBukti').addEventListener('change', async (e) => {
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+      try {
+        fotoBuktiBase64 = await kompresGambarKeBase64(file, 800, 0.7);
+        document.getElementById('imgPreview').src = fotoBuktiBase64;
+        document.getElementById('photoPreviewWrap').style.display = 'block';
+        document.getElementById('btnAmbilFoto').style.display = 'none';
+      } catch (err) {
+        alert('Gagal memproses foto. Silakan coba ambil foto ulang.');
+        hapusFotoBukti();
+      }
+    });
+
+    function hapusFotoBukti() {
+      fotoBuktiBase64 = '';
+      document.getElementById('fotoBukti').value = '';
+      document.getElementById('imgPreview').src = '';
+      document.getElementById('photoPreviewWrap').style.display = 'none';
+      document.getElementById('btnAmbilFoto').style.display = 'block';
+    }
+
+    // 3. Helper IndexedDB untuk menyimpan laporan saat offline
     function openDB() {
       return new Promise((resolve, reject) => {
         const req = indexedDB.open(DB_NAME, 1);
@@ -211,7 +276,7 @@
       });
     }
 
-    // 3. Kirim 1 payload ke endpoint Google Apps Script
+    // 4. Kirim 1 payload ke endpoint Google Apps Script
     async function postKeAppsScript(payload) {
       const resp = await fetch(APPS_SCRIPT_URL, {
         method: 'POST',
@@ -229,11 +294,20 @@
       return `${pad(dateObj.getDate())}/${pad(dateObj.getMonth() + 1)}/${dateObj.getFullYear()} ${pad(dateObj.getHours())}:${pad(dateObj.getMinutes())}:${pad(dateObj.getSeconds())}`;
     }
 
-    // 4. Handler Submit Form
+    function buatNamaFileFoto(kode, petugas, dateObj) {
+      const pad = (n) => String(n).padStart(2, '0');
+      const tgl = `${dateObj.getFullYear()}-${pad(dateObj.getMonth() + 1)}-${pad(dateObj.getDate())}`;
+      const jam = `${pad(dateObj.getHours())}-${pad(dateObj.getMinutes())}-${pad(dateObj.getSeconds())}`;
+      const namaBersih = (petugas || 'Petugas').replace(/[^a-zA-Z0-9]/g, '_');
+      return `${kode || 'TITIK'}_${namaBersih}_${tgl}_${jam}.jpg`;
+    }
+
+    // 5. Handler Submit Form
     async function kirimData(e) {
       e.preventDefault();
       const sesiAktif = sessionStorage.getItem(SESSION_KEY);
       const titikVal = document.getElementById('titik').value;
+      const kodeVal = document.getElementById('kodeTitik').value;
       if (!sesiAktif || !titikVal) {
         kunciFormWajibScan('Sesi scan tidak valid. Silakan scan ulang QR code di titik check point.');
         return;
@@ -265,6 +339,8 @@
         shift: shiftVal,
         kondisi: kondisiTerpilih.join(', '),
         catatan: document.getElementById('catatan').value.trim(),
+        fotoBase64: fotoBuktiBase64,
+        namaFileFoto: fotoBuktiBase64 ? buatNamaFileFoto(kodeVal, petugasVal, waktuSekarang) : '',
         isOfflineSync: false
       };
 
@@ -286,9 +362,10 @@
     }
 
     function tampilkanSukses(waktu, titik, petugas, isOffline) {
-      // Hanguskan sesi scan agar refresh setelah submit tidak membuka form lagi
       sessionStorage.removeItem(SESSION_KEY);
+      hapusFotoBukti();
       document.getElementById('titik').value = '';
+      document.getElementById('kodeTitik').value = '';
       document.getElementById('formPatroli').style.display = 'none';
       document.getElementById('wajibScanBox').style.display = 'none';
 
@@ -301,7 +378,7 @@
           'Waktu Scan: ' + waktu + '<br>' +
           'Lokasi: ' + titik + '<br>' +
           'Petugas: ' + petugas + '<br><br>' +
-          'Laporan akan otomatis terkirim ke server begitu HP mendapat sinyal/Wi-Fi. Untuk laporan berikutnya, silakan scan QR code kembali.';
+          'Laporan (beserta foto jika ada) akan otomatis terkirim ke server begitu HP mendapat sinyal/Wi-Fi. Untuk laporan berikutnya, silakan scan QR code kembali.';
       } else {
         box.classList.remove('offline-saved');
         box.innerHTML = '<strong>Laporan Tercatat di Server!</strong><br>' +
@@ -312,7 +389,7 @@
       }
     }
 
-    // 5. Sinkronisasi otomatis & manual saat internet menyala
+    // 6. Sinkronisasi otomatis & manual saat internet menyala
     async function syncAntrean() {
       if (isSyncing || !navigator.onLine) return;
       const list = await ambilSemuaAntrean();
@@ -375,7 +452,7 @@
     });
     window.addEventListener('offline', updateStatusUI);
 
-    // 6. Registrasi Service Worker
+    // 7. Registrasi Service Worker
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', () => {
         navigator.serviceWorker.register('./sw.js');
